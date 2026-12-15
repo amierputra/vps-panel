@@ -1,0 +1,16 @@
+# VPS Panel
+
+Native macOS (SwiftUI) panel for `amier-vps`. It runs `/usr/bin/ssh amier-vps …`, so it uses your `~/.ssh/config` and key; nothing runs on the server.
+
+- Overview: load, memory, disk, uptime, container states (refreshes every 15 s, ⌘R to refresh now)
+- Containers: start / stop / restart (with confirmation), live logs
+- Deploy: runs `/srv/apps/<app>/deploy/deploy.sh` with live output
+
+Needs only the Xcode Command Line Tools, not Xcode.
+
+```sh
+./build-app.sh                 # builds "build/VPS Panel.app"
+open "build/VPS Panel.app"
+swift run selfcheck            # parser checks (stand-in for tests; Swift Testing needs full Xcode)
+swift run selfcheck live       # same checks plus one real query against the server
+```
