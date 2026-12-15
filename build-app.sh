@@ -11,6 +11,7 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin/VPSPanel" "$app/Contents/MacOS/"
 cp Info.plist "$app/Contents/"
+cp Resources/AppIcon.icns "$app/Contents/Resources/"
 # SwiftPM resource bundles, if any package ships one.
 find "$bin" -maxdepth 1 -name '*.bundle' -exec cp -R {} "$app/Contents/Resources/" \;
 # Ad-hoc signature: runs locally, no Apple account needed, no sandbox (it shells out to ssh).
