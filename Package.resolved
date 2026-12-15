@@ -1,0 +1,15 @@
+{
+  "originHash" : "38a02ffebe36b6d53a2ba54cd5a1e41a3e43b6cc5bd7f7eb5986a17aa3aace51",
+  "pins" : [
+    {
+      "identity" : "lucide-swift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/ajaxjiang96/lucide-swift.git",
+      "state" : {
+        "revision" : "893d3688aa35d69b44bcfd99bac1a75e15544c85",
+        "version" : "0.9.48"
+      }
+    }
+  ],
+  "version" : 3
+}
