@@ -37,6 +37,7 @@ precondition(threw)
 precondition(shellQuote("a'b") == "'a'\\''b'")
 precondition(containerActionCommand(.restart, "x; rm -rf /") == "docker restart 'x; rm -rf /'")
 precondition(deployCommand("spotlist") == "'/srv/apps/spotlist/deploy/deploy.sh' 2>&1")
+precondition(SSH.terminalArguments == ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-tt", "amier-vps"])
 
 print("selfcheck: all passed")
 
