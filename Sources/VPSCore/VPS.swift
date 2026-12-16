@@ -100,11 +100,16 @@ public func deployCommand(_ app: String) -> String {
 // MARK: - SSH
 
 public enum SSH {
+    // BatchMode: fail instead of hanging on a password prompt nobody can see.
+    static let options = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
+
+    /// Arguments for an interactive login shell; -tt forces a remote PTY.
+    public static let terminalArguments = options + ["-tt", sshHost]
+
     static func process(_ command: String) -> Process {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-        // BatchMode: fail instead of hanging on a password prompt nobody can see.
-        p.arguments = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", sshHost, command]
+        p.arguments = options + [sshHost, command]
         return p
     }
 

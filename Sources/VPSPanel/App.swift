@@ -5,18 +5,20 @@ import VPSCore
 @main
 struct VPSPanelApp: App {
     @State private var panel = Panel()
+    @State private var terminal = TerminalSession()
 
     var body: some Scene {
         WindowGroup("VPS Panel") {
             ContentView()
                 .environment(panel)
+                .environment(terminal)
                 .frame(minWidth: 820, minHeight: 520)
         }
     }
 }
 
 enum Page: Hashable {
-    case overview, container(String), app(String)
+    case overview, terminal, container(String), app(String)
 }
 
 struct ContentView: View {
@@ -27,6 +29,7 @@ struct ContentView: View {
         NavigationSplitView {
             List(selection: $page) {
                 Label("Overview", lucide: .gauge, size: 16).tag(Page.overview)
+                Label("Terminal", lucide: .terminal, size: 16).tag(Page.terminal)
                 Section("Containers") {
                     ForEach(panel.snapshot?.containers ?? []) { c in
                         HStack(spacing: 8) {
@@ -57,6 +60,8 @@ struct ContentView: View {
                     }
                 case .app(let app):
                     DeployView(app: app)
+                case .terminal:
+                    TerminalPage()
                 default:
                     OverviewView()
                 }

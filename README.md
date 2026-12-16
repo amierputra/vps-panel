@@ -4,6 +4,7 @@ Native macOS (SwiftUI) panel for `amier-vps`. It runs `/usr/bin/ssh amier-vps â€
 
 - Overview: load, memory, disk, uptime, container states (refreshes every 15 s, âŒ˜R to refresh now)
 - Containers: start / stop / restart (with confirmation), live logs
+- Terminal: interactive shell on the server (`ssh -tt` in an embedded SwiftTerm view, so vim, top, colors and Ctrl-C work; Reconnect button after the session ends)
 - Deploy: runs `/srv/apps/<app>/deploy/deploy.sh` with live output
 
 Needs only the Xcode Command Line Tools, not Xcode.
