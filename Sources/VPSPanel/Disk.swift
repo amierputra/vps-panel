@@ -165,8 +165,7 @@ private struct CleanupSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(pending.title).font(.headline)
             Text(pending.size)
-            OutputView(text: pending.items.joined(separator: "\n"))
-                .defaultScrollAnchor(.top)
+            OutputView(text: pending.items.joined(separator: "\n"), anchor: .top)
                 .frame(height: min(CGFloat(pending.items.count) * 14 + 24, 260))
             HStack {
                 Spacer()

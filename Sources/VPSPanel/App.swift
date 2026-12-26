@@ -816,6 +816,7 @@ struct DeployView: View {
 
 struct OutputView: View {
     let text: String
+    var anchor: UnitPoint = .bottom
 
     var body: some View {
         ScrollView {
@@ -825,7 +826,7 @@ struct OutputView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
         }
-        .defaultScrollAnchor(.bottom)
+        .defaultScrollAnchor(anchor)
         .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.quaternary))
     }
