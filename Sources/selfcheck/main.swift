@@ -39,10 +39,84 @@ precondition(containerActionCommand(.restart, "x; rm -rf /") == "docker restart 
 precondition(deployCommand("spotlist") == "'/srv/apps/spotlist/deploy/deploy.sh' 2>&1")
 precondition(SSH.terminalArguments == ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-tt", "amier-vps"])
 
+// Per-container usage.
+let usage = try parseUsage("""
+{"Name":"spotlist-app-1","CPUPerc":"0.01%","MemUsage":"6.477MiB / 256MiB","MemPerc":"2.53%"}
+
+""")
+precondition(usage["spotlist-app-1"]?.cpu == "0.01%" && usage["spotlist-app-1"]?.memory == "6.477MiB / 256MiB")
+let noUsage = try parseUsage("")
+precondition(noUsage.isEmpty)
+
+precondition(parseDockerSize("0B") == 0 && parseDockerSize("53.25kB") == 53_250)
+precondition(parseDockerSize("43.6MB") == 43_600_000 && parseDockerSize("4.948GB") == 4_948_000_000)
+precondition(parseDockerSize("N/A") == 0)
+
+// Disk usage and the cleanup plan.
+func image(_ repo: String, _ tag: String, _ id: String, _ day: Int) -> String {
+    "{\"ID\":\"\(id)\",\"Repository\":\"\(repo)\",\"Tag\":\"\(tag)\",\"CreatedAt\":\"2026-01-\(10 + day) 00:00:00 +0000 UTC\",\"UniqueSize\":\"10MB\",\"Containers\":\"0\"}"
+}
+let images = [
+    image("app", "aaaaaaa", "old1", 1),
+    image("app", "bbbbbbb", "old2", 2),
+    image("app", "ccccccc", "running", 3),  // old, but a stopped or running container uses it
+    image("app", "ddddddd", "second", 4),   // 2nd newest: rollback target
+    image("app", "eeeeeee", "first", 5),
+    image("app", "fffffff", "first", 5),    // same image, so it doesn't use up the 2nd slot
+    image("app", "v1", "custom", 0),
+    image("app", "latest", "first", 5),
+    image("api", "prev", "prev", 0),
+    image("api", "local", "local", 1),
+    image("<none>", "<none>", "dangling", 0),
+    image("postgres", "18-alpine", "pg", 0),
+    image("mysql", "8.0", "my", 0),
+    image("redis", "7", "byname", 0),       // matched by reference, not ID
+].joined(separator: ",")
+let diskSample = """
+{"Type":"Images","TotalCount":"14","Active":"2","Size":"2.9GB","Reclaimable":"2GB (68%)"}
+{"Type":"Build Cache","TotalCount":"72","Active":"0","Size":"5.08GB","Reclaimable":"4.948GB"}
+---
+{"Images":[\(images)],"Volumes":[{"Name":"pgdata","Size":"84.19MB","Links":"1"},{"Name":"x","Size":"1MB","Links":"0"}],"Containers":[],"BuildCache":[]}
+
+---
+running app:ccccccc
+pg postgres:18-alpine
+other redis:7
+
+"""
+let disk = try parseDiskUsage(diskSample)
+precondition(disk.buildCache?.reclaimable == "4.948GB")
+precondition(disk.volumes.map(\.inUse) == [true, false])
+let plan = planImageCleanup(disk)
+precondition(plan.apps.refs == ["dangling", "app:bbbbbbb", "app:aaaaaaa", "app:v1"], "\(plan.apps.refs)")
+precondition(plan.apps.bytes == 40_000_000)
+precondition(plan.thirdParty.refs == ["mysql:8.0"] && plan.thirdParty.bytes == 10_000_000)
+
+// Exact command strings: this is the dry run.
+precondition(plan.apps.command == "docker image rm 'dangling' 'app:bbbbbbb' 'app:aaaaaaa' 'app:v1'")
+precondition(plan.thirdParty.command == "docker image rm 'mysql:8.0'")
+precondition(planImageCleanup(DiskUsage(categories: [], images: [], volumes: [], used: [])).apps.command == nil)
+precondition(buildCachePruneCommand == "docker builder prune -a -f")
+
+// A truncated answer must throw, never read as "nothing is in use".
+var diskThrew = false
+do { _ = try parseDiskUsage("{\"Type\":\"Images\"}\n---\n") } catch { diskThrew = true }
+precondition(diskThrew)
+
 print("selfcheck: all passed")
 
 // `swift run selfcheck live`: same query the app runs, against the real server.
 if CommandLine.arguments.contains("live") {
     let live = try parseSnapshot(try await SSH.run(snapshotCommand))
     print("live: \(live.containers.map { "\($0.name)=\($0.state)" }), apps \(live.apps), uptime \(live.stats.uptime)")
+}
+
+if CommandLine.arguments.contains("live") {
+    // Read-only: prints what the cleanup would run, runs none of it.
+    let disk = try parseDiskUsage(try await SSH.run(diskCommand))
+    let plan = planImageCleanup(disk)
+    print("live disk: \(disk.categories.map { "\($0.type)=\($0.size)/\($0.reclaimable)" })")
+    print("live dry run: \(plan.apps.command ?? "-") [\(plan.apps.bytes) B]")
+    print("live dry run: \(plan.thirdParty.command ?? "-") [\(plan.thirdParty.bytes) B]")
+    print("live stats: \(try parseUsage(try await SSH.run(statsCommand)).values.map { "\($0.name) \($0.cpu) \($0.memory)" })")
 }

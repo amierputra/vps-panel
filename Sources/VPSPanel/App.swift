@@ -18,7 +18,7 @@ struct VPSPanelApp: App {
 }
 
 enum Page: Hashable {
-    case overview, terminal, container(String), app(String)
+    case overview, disk, terminal, container(String), app(String)
 }
 
 struct ContentView: View {
@@ -29,12 +29,22 @@ struct ContentView: View {
         NavigationSplitView {
             List(selection: $page) {
                 Label("Overview", lucide: .gauge, size: 16).tag(Page.overview)
+                Label("Docker Disk", lucide: .hardDrive, size: 16).tag(Page.disk)
                 Label("Terminal", lucide: .terminal, size: 16).tag(Page.terminal)
                 Section("Containers") {
                     ForEach(panel.snapshot?.containers ?? []) { c in
                         HStack(spacing: 8) {
                             StatusDot(running: c.isRunning)
-                            Text(c.name)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(c.name)
+                                if let u = panel.usage[c.name] {
+                                    Text("\(u.cpu) · \(u.memory)")
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                        .accessibilityLabel("CPU \(u.cpu), memory \(u.memory)")
+                                }
+                            }
                         }
                         .tag(Page.container(c.name))
                     }
@@ -60,6 +70,8 @@ struct ContentView: View {
                     }
                 case .app(let app):
                     DeployView(app: app)
+                case .disk:
+                    DiskPage()
                 case .terminal:
                     TerminalPage()
                 default:
@@ -148,7 +160,7 @@ struct OverviewView: View {
                         }
                     }
 
-                    ContainersOverviewCard(containers: snap.containers, host: sshHost)
+                    ContainersOverviewCard(containers: snap.containers, host: sshHost, usage: panel.usage)
                 }
                 .padding(24)
             }
@@ -236,7 +248,7 @@ private enum HealthTone {
     }
 }
 
-private struct OverviewCard<Content: View>: View {
+struct OverviewCard<Content: View>: View {
     @Environment(\.colorScheme) private var colorScheme
     var padding: CGFloat = 16
     @ViewBuilder let content: () -> Content
@@ -260,7 +272,7 @@ private struct OverviewCard<Content: View>: View {
     }
 }
 
-private struct SectionHeading: View {
+struct SectionHeading: View {
     let title: String
     let icon: LucideIconName
     var trailing: String? = nil
@@ -523,6 +535,7 @@ private struct UsageBar: View {
 private struct ContainersOverviewCard: View {
     let containers: [Container]
     let host: String
+    let usage: [String: ContainerUsage]
 
     private var runningCount: Int { containers.filter(\.isRunning).count }
 
@@ -552,7 +565,7 @@ private struct ContainersOverviewCard: View {
                 } else {
                     VStack(spacing: 0) {
                         ForEach(Array(containers.enumerated()), id: \.element.id) { index, container in
-                            ContainerOverviewRow(container: container)
+                            ContainerOverviewRow(container: container, usage: usage[container.name])
                             if index < containers.count - 1 {
                                 Divider()
                                     .padding(.leading, 16)
@@ -567,6 +580,7 @@ private struct ContainersOverviewCard: View {
 
 private struct ContainerOverviewRow: View {
     let container: Container
+    let usage: ContainerUsage?
     @Environment(\.colorScheme) private var colorScheme
 
     private var tone: HealthTone {
@@ -633,6 +647,15 @@ private struct ContainerOverviewRow: View {
             }
             .font(.caption.monospaced())
             .foregroundStyle(.secondary)
+
+            if let usage {
+                HStack(spacing: 12) {
+                    Label("CPU \(usage.cpu)", lucide: .cpu, size: 12)
+                    Label("Memory \(usage.memory)", lucide: .memoryStick, size: 12)
+                }
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+            }
         }
     }
 }
