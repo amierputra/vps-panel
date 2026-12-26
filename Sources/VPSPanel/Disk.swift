@@ -127,12 +127,13 @@ struct DiskPage: View {
 
     private func imageRow(_ title: String, _ detail: String, _ plan: ImageCleanup) -> some View {
         let size = ByteCountFormatter.string(fromByteCount: plan.bytes, countStyle: .file)
-        let summary = plan.refs.isEmpty ? "Nothing to remove" : "\(plan.refs.count) tags, at least \(size)"
+        let noun = "\(plan.refs.count) image\(plan.refs.count == 1 ? "" : "s")"
+        let summary = plan.refs.isEmpty ? "Nothing to remove" : "\(noun), at least \(size)"
         return row(title, "\(summary). \(detail)", enabled: plan.command != nil) {
             guard let command = plan.command else { return }
             pending = PendingCleanup(
                 title: "Remove \(title.lowercased())?",
-                size: "Removes these \(plan.refs.count) tags and frees at least \(size).",
+                size: "Removes \(noun), listed below, and frees at least \(size).",
                 items: plan.refs,
                 command: command
             )
