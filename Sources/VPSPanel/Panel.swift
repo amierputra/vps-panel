@@ -49,8 +49,11 @@ final class Panel {
     /// Deploy runs live here, not in the view, so leaving the page never interrupts a deploy.
     var deploys: [String: RunOutput] = [:]
     var usage: [String: ContainerUsage] = [:]
-    var disk: DiskUsage?
+    var disk: DiskReport?
     var diskError: String?
+    var diskUpdatedAt: Date?
+    private var diskTask: Task<Void, Never>?
+    var diskLoading: Bool { diskTask != nil }
     var cleaning = false
     var cleanupResult: String?
 
@@ -70,13 +73,29 @@ final class Panel {
         usage = (try? parseUsage(try await stats)) ?? [:]
     }
 
-    func loadDisk() async {
-        do {
-            disk = try parseDiskUsage(try await SSH.run(diskCommand))
-            diskError = nil
-        } catch {
-            diskError = error.localizedDescription
+    /// With `maxAge`, data that is recent or already on its way is good enough.
+    /// Without it, the result is from a query started after this call.
+    func loadDisk(maxAge: TimeInterval = 0) async {
+        if maxAge > 0, let at = diskUpdatedAt, Date().timeIntervalSince(at) < maxAge { return }
+        // A load already running may predate a cleanup: wait for it, then query again.
+        while let running = diskTask {
+            await running.value
+            if maxAge > 0 { return }
         }
+        let task = Task {
+            do {
+                let report = DiskReport(try await loadDiskUsage())
+                // Unchanged data must not re-render the list.
+                if report != disk { disk = report }
+                diskUpdatedAt = Date()
+                diskError = nil
+            } catch {
+                diskError = error.localizedDescription
+            }
+            diskTask = nil
+        }
+        diskTask = task
+        await task.value
     }
 
     func clean(_ command: String) async {

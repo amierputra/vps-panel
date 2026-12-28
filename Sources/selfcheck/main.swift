@@ -98,6 +98,26 @@ precondition(plan.thirdParty.command == "docker image rm 'mysql:8.0'")
 precondition(planImageCleanup(DiskUsage(categories: [], images: [], volumes: [], used: [])).apps.command == nil)
 precondition(buildCachePruneCommand == "docker builder prune -a -f")
 
+// Page model: what is shown as removable is exactly what the plan removes.
+let report = DiskReport(disk)
+let rows = report.groups.flatMap(\.rows)
+func status(_ id: String) -> ImageStatus? { rows.first { $0.id == id }?.status }
+precondition(Set(rows.filter { $0.status == .removable }.map(\.id)) == ["old1", "old2", "custom", "dangling", "my"])
+precondition(status("running") == .inUse && status("pg") == .inUse && status("byname") == .inUse)
+precondition(status("second") == .recentBuild && status("first") == .rollbackTag && status("prev") == .rollbackTag)
+precondition(rows.first { $0.id == "first" }?.tags == ["latest", "fffffff", "eeeeeee"], "one row per image")
+precondition(report.groups.map(\.id) == ["<none>", "app", "mysql", "api", "postgres", "redis"], "removable first")
+precondition(report.buildCacheReclaimable == 4_948_000_000)
+precondition(report.cleanableBytes == 4_998_000_000 && report.usedBytes == 7_980_000_000)
+
+// One image with 2 tags is one image, and both tags are removed.
+let twoTags = planImageCleanup(DiskUsage(categories: [], images: try parseDiskUsage(
+    "{\"Type\":\"Images\",\"TotalCount\":\"3\",\"Active\":\"0\",\"Size\":\"0B\",\"Reclaimable\":\"0B\"}\n---\n{\"Images\":["
+        + [image("app", "aaaaaaa", "two", 1), image("app", "v1", "two", 1),
+           image("app", "bbbbbbb", "b", 2), image("app", "ccccccc", "c", 3)].joined(separator: ",")
+        + "]}\n---\n").images, volumes: [], used: [])).apps
+precondition(twoTags.ids == ["two"] && twoTags.refs.sorted() == ["app:aaaaaaa", "app:v1"], "\(twoTags.refs)")
+
 // A truncated answer must throw, never read as "nothing is in use".
 var diskThrew = false
 do { _ = try parseDiskUsage("{\"Type\":\"Images\"}\n---\n") } catch { diskThrew = true }
@@ -113,7 +133,7 @@ if CommandLine.arguments.contains("live") {
 
 if CommandLine.arguments.contains("live") {
     // Read-only: prints what the cleanup would run, runs none of it.
-    let disk = try parseDiskUsage(try await SSH.run(diskCommand))
+    let disk = try await loadDiskUsage()
     let plan = planImageCleanup(disk)
     print("live disk: \(disk.categories.map { "\($0.type)=\($0.size)/\($0.reclaimable)" })")
     print("live dry run: \(plan.apps.command ?? "-") [\(plan.apps.bytes) B]")

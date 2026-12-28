@@ -34,10 +34,12 @@ public struct DiskCategory: Decodable, Equatable, Identifiable {
 
 public struct DockerImage: Decodable, Equatable {
     public let id, repository, tag, created, uniqueSize, containers: String
+    /// Display only.
+    public let size, age: String?
 
     enum CodingKeys: String, CodingKey {
         case id = "ID", repository = "Repository", tag = "Tag", created = "CreatedAt",
-             uniqueSize = "UniqueSize", containers = "Containers"
+             uniqueSize = "UniqueSize", containers = "Containers", size = "Size", age = "CreatedSince"
     }
 }
 
@@ -65,11 +67,20 @@ public struct DiskUsage: Equatable {
     public var buildCache: DiskCategory? { categories.first { $0.type == "Build Cache" } }
 }
 
+// Two commands so they can run side by side: each `system df` takes about 1 s.
+public let diskSummaryCommand = "docker system df --format '{{json .}}'"
+
 // `ids=$(...) &&` rather than a pipe: a failed `ps` must fail the command, never read as "nothing is in use".
-public let diskCommand = """
-docker system df --format '{{json .}}' && echo --- && docker system df -v --format '{{json .}}' && echo && echo --- && \
+public let diskDetailCommand = """
+docker system df -v --format '{{json .}}' && echo && echo --- && \
 ids=$(docker ps -aq) && { [ -z "$ids" ] || docker inspect --format '{{.Image}} {{.Config.Image}}' $ids; }
 """
+
+public func loadDiskUsage() async throws -> DiskUsage {
+    async let summary = SSH.run(diskSummaryCommand)
+    async let detail = SSH.run(diskDetailCommand)
+    return try parseDiskUsage(try await summary + "---\n" + (try await detail))
+}
 
 public func parseDiskUsage(_ output: String) throws -> DiskUsage {
     struct Verbose: Decodable {
@@ -107,6 +118,8 @@ public func parseDockerSize(_ s: String) -> Int64 {
 public struct ImageCleanup: Equatable {
     /// `repo:tag`, or the image ID for untagged images.
     public var refs: [String] = []
+    /// The images behind `refs`; one image can have several tags.
+    public var ids: Set<String> = []
     /// Sum of the layers only each image uses; shared layers may free more.
     public var bytes: Int64 = 0
 
@@ -117,20 +130,23 @@ public struct ImageCleanup: Equatable {
 
 public let buildCachePruneCommand = "docker builder prune -a -f"
 
+/// `repo:tag`, or the image ID for untagged images.
+private func imageRef(_ i: DockerImage) -> String {
+    i.repository == "<none>" || i.tag == "<none>" ? i.id : "\(i.repository):\(i.tag)"
+}
+
+private func isInUse(_ i: DockerImage, _ usage: DiskUsage) -> Bool {
+    usage.used.contains(i.id) || usage.used.contains(imageRef(i)) || !["0", "N/A"].contains(i.containers)
+}
+
+private let protectedTags: Set = ["latest", "prev", "local"]
+
 /// Keeps: images used by a container, tags latest/prev/local, and each repository's 2 newest
 /// git-SHA images (rollback targets). `thirdParty` is repositories we don't build (postgres, mysql).
 public func planImageCleanup(_ usage: DiskUsage) -> (apps: ImageCleanup, thirdParty: ImageCleanup) {
     func isSHA(_ tag: String) -> Bool { tag.range(of: "^[0-9a-f]{7,40}$", options: .regularExpression) != nil }
-    func ref(_ i: DockerImage) -> String {
-        i.repository == "<none>" || i.tag == "<none>" ? i.id : "\(i.repository):\(i.tag)"
-    }
-
     let images = usage.images
-    let protectedTags: Set = ["latest", "prev", "local"]
-    var keep = Set(images.filter {
-        usage.used.contains($0.id) || usage.used.contains(ref($0)) || protectedTags.contains($0.tag)
-            || !["0", "N/A"].contains($0.containers)
-    }.map(\.id))
+    var keep = Set(images.filter { isInUse($0, usage) || protectedTags.contains($0.tag) }.map(\.id))
 
     for tags in Dictionary(grouping: images.filter { isSHA($0.tag) }, by: \.repository).values {
         var newest: [String] = []
@@ -150,12 +166,74 @@ public func planImageCleanup(_ usage: DiskUsage) -> (apps: ImageCleanup, thirdPa
         let isOurs = image.repository == "<none>" || ours.contains(image.repository)
         let size = counted.insert(image.id).inserted ? parseDockerSize(image.uniqueSize) : 0
         if isOurs {
-            apps.refs.append(ref(image))
+            apps.refs.append(imageRef(image))
+            apps.ids.insert(image.id)
             apps.bytes += size
         } else {
-            thirdParty.refs.append(ref(image))
+            thirdParty.refs.append(imageRef(image))
+            thirdParty.ids.insert(image.id)
             thirdParty.bytes += size
         }
     }
     return (apps, thirdParty)
+}
+
+// MARK: - Page model
+
+public enum ImageStatus: Equatable {
+    case inUse, rollbackTag, recentBuild, removable
+}
+
+/// One image of one repository, with all the tags it has there.
+public struct ImageRow: Equatable, Identifiable {
+    public let id, repository: String
+    public var tags: [String]
+    public let size, age: String
+    public let status: ImageStatus
+}
+
+public struct ImageGroup: Equatable, Identifiable {
+    public let id: String
+    public let rows: [ImageRow]
+    public var removable: Int { rows.count { $0.status == .removable } }
+}
+
+/// Everything the Docker Disk page shows, computed once per load.
+public struct DiskReport: Equatable {
+    public let usage: DiskUsage
+    public let apps, thirdParty: ImageCleanup
+    /// Repositories with something to remove first, then by name.
+    public let groups: [ImageGroup]
+
+    public init(_ usage: DiskUsage) {
+        self.usage = usage
+        (apps, thirdParty) = planImageCleanup(usage)
+        // The plan decides what is removable; this only describes it.
+        let removable = Set(apps.refs + thirdParty.refs)
+        // An image is kept or removed as a whole, whichever of its tags earned that.
+        let inUse = Set(usage.images.filter { isInUse($0, usage) }.map(\.id))
+        let tagged = Set(usage.images.filter { protectedTags.contains($0.tag) }.map(\.id))
+        groups = Dictionary(grouping: usage.images, by: \.repository).map { repository, images in
+            var rows: [ImageRow] = []
+            for i in images.sorted(by: { ($0.created, $0.tag) > ($1.created, $1.tag) }) {
+                if let n = rows.firstIndex(where: { $0.id == i.id }) {
+                    rows[n].tags.append(i.tag)
+                    continue
+                }
+                let status: ImageStatus = removable.contains(imageRef(i)) ? .removable
+                    : inUse.contains(i.id) ? .inUse
+                    : tagged.contains(i.id) ? .rollbackTag : .recentBuild
+                rows.append(ImageRow(id: i.id, repository: repository, tags: [i.tag],
+                                     size: i.size ?? "", age: i.age ?? "", status: status))
+            }
+            return ImageGroup(id: repository, rows: rows)
+        }.sorted { ($0.removable == 0 ? 1 : 0, $0.id) < ($1.removable == 0 ? 1 : 0, $1.id) }
+    }
+
+    public var buildCacheReclaimable: Int64 {
+        parseDockerSize(String(usage.buildCache?.reclaimable.prefix { $0 != " " } ?? ""))
+    }
+    /// What the cleanup buttons on this page can free; volumes are not included.
+    public var cleanableBytes: Int64 { buildCacheReclaimable + apps.bytes + thirdParty.bytes }
+    public var usedBytes: Int64 { usage.categories.reduce(0) { $0 + parseDockerSize($1.size) } }
 }
