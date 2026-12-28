@@ -83,6 +83,7 @@ struct ContentView: View {
             ToolbarItem {
                 Button {
                     Task { await panel.refresh() }
+                    if page == .disk { Task { await panel.loadDisk() } }
                 } label: {
                     Label("Refresh", lucide: .refreshCw, size: 16)
                 }
