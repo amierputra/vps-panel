@@ -161,7 +161,7 @@ struct DiskPage: View {
     }
 
     private func imageSummary(_ plan: ImageCleanup) -> String {
-        plan.refs.isEmpty ? "Nothing to remove." : "\(count(plan.refs.count, "image")), listed below as removable."
+        plan.refs.isEmpty ? "Nothing to remove." : "\(count(plan.ids.count, "image")), listed below as removable."
     }
 
     private func row(_ kind: CleanupKind, _ title: String, _ detail: String, bytes: Int64, enabled: Bool) -> some View {
@@ -209,9 +209,11 @@ struct DiskPage: View {
 
     private func confirmImages(_ name: String, _ plan: ImageCleanup) {
         guard let command = plan.command else { return }
+        // The list below is per tag, so say so when it is longer than the image count.
+        let tags = plan.refs.count > plan.ids.count ? " (\(plan.refs.count) tags)" : ""
         pending = PendingCleanup(
             title: "Remove \(name)?",
-            size: "Removes \(count(plan.refs.count, "image")), listed below, and frees at least \(formatBytes(plan.bytes)).",
+            size: "Removes \(count(plan.ids.count, "image"))\(tags), listed below, and frees at least \(formatBytes(plan.bytes)).",
             items: plan.refs,
             command: command
         )
@@ -220,10 +222,10 @@ struct DiskPage: View {
     // MARK: Images
 
     private func images(_ report: DiskReport) -> some View {
-        let rows = report.groups.flatMap(\.rows)
-        let removable = rows.count { $0.status == .removable }
+        let total = Set(report.usage.images.map(\.id)).count
+        let removable = report.apps.ids.union(report.thirdParty.ids).count
         return VStack(alignment: .leading, spacing: 10) {
-            SectionHeading(title: "Images", icon: .layers, trailing: "\(rows.count - removable) kept · \(removable) removable")
+            SectionHeading(title: "Images", icon: .layers, trailing: "\(total - removable) kept · \(removable) removable")
             if report.groups.isEmpty {
                 OverviewCard {
                     Text("No images on the server.").foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)

@@ -118,6 +118,8 @@ public func parseDockerSize(_ s: String) -> Int64 {
 public struct ImageCleanup: Equatable {
     /// `repo:tag`, or the image ID for untagged images.
     public var refs: [String] = []
+    /// The images behind `refs`; one image can have several tags.
+    public var ids: Set<String> = []
     /// Sum of the layers only each image uses; shared layers may free more.
     public var bytes: Int64 = 0
 
@@ -165,9 +167,11 @@ public func planImageCleanup(_ usage: DiskUsage) -> (apps: ImageCleanup, thirdPa
         let size = counted.insert(image.id).inserted ? parseDockerSize(image.uniqueSize) : 0
         if isOurs {
             apps.refs.append(imageRef(image))
+            apps.ids.insert(image.id)
             apps.bytes += size
         } else {
             thirdParty.refs.append(imageRef(image))
+            thirdParty.ids.insert(image.id)
             thirdParty.bytes += size
         }
     }

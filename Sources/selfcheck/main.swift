@@ -110,6 +110,14 @@ precondition(report.groups.map(\.id) == ["<none>", "app", "mysql", "api", "postg
 precondition(report.buildCacheReclaimable == 4_948_000_000)
 precondition(report.cleanableBytes == 4_998_000_000 && report.usedBytes == 7_980_000_000)
 
+// One image with 2 tags is one image, and both tags are removed.
+let twoTags = planImageCleanup(DiskUsage(categories: [], images: try parseDiskUsage(
+    "{\"Type\":\"Images\",\"TotalCount\":\"3\",\"Active\":\"0\",\"Size\":\"0B\",\"Reclaimable\":\"0B\"}\n---\n{\"Images\":["
+        + [image("app", "aaaaaaa", "two", 1), image("app", "v1", "two", 1),
+           image("app", "bbbbbbb", "b", 2), image("app", "ccccccc", "c", 3)].joined(separator: ",")
+        + "]}\n---\n").images, volumes: [], used: [])).apps
+precondition(twoTags.ids == ["two"] && twoTags.refs.sorted() == ["app:aaaaaaa", "app:v1"], "\(twoTags.refs)")
+
 // A truncated answer must throw, never read as "nothing is in use".
 var diskThrew = false
 do { _ = try parseDiskUsage("{\"Type\":\"Images\"}\n---\n") } catch { diskThrew = true }
